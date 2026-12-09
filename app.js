@@ -4,7 +4,7 @@ import { stampPhoto, buildKmz, dataHora } from './export.js';
 import { buildPdf } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const TIPOS = ['Pavimento', 'Acostamento', 'Drenagem', 'Sinalização horizontal', 'Sinalização vertical',
   'Defensas / Segurança', 'Roçada / Vegetação', 'Faixa de domínio', 'Talude / Erosão / Queda de barreira',
@@ -464,12 +464,18 @@ async function selecionar() {
   const hoje = new Date().toDateString();
   return aps.filter((a) => filtro === 'todos' || (filtro === 'novos' && !a.exportado) || (filtro === 'hoje' && new Date(a.criado).toDateString() === hoje));
 }
-async function renderExportar() {
-  cfg.expFormato ||= 'pdf';
+async function renderExportar(manterPassos = false) {
+  cfg.expFormato ||= 'jpg';
   seg($('#selFiltro'), [['novos', 'Não exportados'], ['hoje', 'De hoje'], ['todos', 'Todos']], filtro, (v) => { filtro = v; renderExportar(); });
-  seg($('#selFormato'), [['pdf', 'Fotos (PDF)'], ['pdfkmz', 'Fotos (PDF) + KMZ']], cfg.expFormato, (v) => { cfg.expFormato = v; db.set('cfg', { ...cfg }); renderExportar(); });
-  $('#expPassos').hidden = true;
-  $('#expDica').textContent = cfg.expFormato === 'pdfkmz'
+  seg($('#selFormato'), [['jpg', 'Fotos (JPG)'], ['pdf', 'Fotos (PDF)'], ['pdfkmz', 'PDF + KMZ']], cfg.expFormato, (v) => { cfg.expFormato = v; db.set('cfg', { ...cfg }); renderExportar(); });
+  if (!manterPassos) { $('#expPassos').hidden = true; $('#expPassosFotos').hidden = true; }
+  const jpg = cfg.expFormato === 'jpg';
+  $('#btnCompartilhar').hidden = jpg;
+  $('#btnBaixar').textContent = jpg ? '💾 Salvar fotos no celular' : '💾 Salvar no celular';
+  $('#btnBaixar').className = jpg ? 'btn pri big' : 'btn sec big';
+  $('#expDica').textContent = jpg
+    ? 'Salva cada foto carimbada como imagem (nome = código do apontamento). Depois é só enviar todas pelo WhatsApp de uma vez.'
+    : cfg.expFormato === 'pdfkmz'
     ? (ANDROID ? 'No Android o PDF vai direto pelo WhatsApp; o KMZ é salvo em Downloads para você anexar pelo clipe (📎 › Documento).' : 'Os dois arquivos vão juntos. O KMZ abre no Google Earth com os pontos e as fotos.')
     : 'O PDF traz cada apontamento com as fotos carimbadas, o km, o sentido e um link para o mapa.';
   pronto = null;
@@ -481,11 +487,14 @@ async function renderExportar() {
   $('#expResumo').textContent = `${sel.length} apontamento(s) · ${nf} foto(s)`;
   $('#expStatus').textContent = 'Preparando os arquivos…';
   try {
-    const r = await gerar(sel, cfg.expFormato === 'pdfkmz');
+    const r = jpg ? await gerarFotos(sel) : await gerar(sel, cfg.expFormato === 'pdfkmz');
     if (meu !== preparoId) return;
     pronto = r;
     const mb = (f) => (f.size / 1048576).toFixed(1).replace('.', ',') + ' MB';
-    $('#expStatus').textContent = 'Pronto: ' + [r.pdf, r.kmz].filter(Boolean).map((f) => `${f.name} (${mb(f)})`).join(' + ');
+    if (jpg) {
+      if (!r.fotos.length) { $('#expStatus').textContent = 'Estes apontamentos não têm fotos.'; return; }
+      $('#expStatus').textContent = `Pronto: ${r.fotos.length} foto(s) (${mb({ size: r.fotos.reduce((s, f) => s + f.size, 0) })})`;
+    } else $('#expStatus').textContent = 'Pronto: ' + [r.pdf, r.kmz].filter(Boolean).map((f) => `${f.name} (${mb(f)})`).join(' + ');
     $('#btnCompartilhar').disabled = $('#btnBaixar').disabled = false;
   } catch (e) {
     console.error(e); $('#expStatus').textContent = 'Erro ao gerar o arquivo: ' + (e.message || e);
@@ -503,6 +512,20 @@ async function gerar(sel, comKmz) {
   const kmz = comKmz ? new File([await buildKmz(items)], `KMLeste_${nome}_${stamp}.kmz`, { type: 'application/vnd.google-earth.kmz' }) : null;
   return { pdf, kmz, sel };
 }
+async function gerarFotos(sel) {
+  const fotos = [];
+  for (const ap of sel) {
+    const fs = await db.fotosOf(ap.id);
+    fs.forEach((f, i) => fotos.push(new File([f.blob], `${ap.codigo}_${i + 1}.jpg`, { type: 'image/jpeg' })));
+  }
+  return { fotos, sel };
+}
+function passosFotos(lista, tit) {
+  $('#expFotosTit').textContent = tit;
+  $('#expFotosPassos').innerHTML = lista.map((t) => `<li>${t}</li>`).join('');
+  $('#expPassosFotos').hidden = false;
+  $('#expPassosFotos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 async function marcar(sel) {
   const q = new Date().toISOString();
   for (const a of sel) { a.exportado = q; await db.putAp(a); }
@@ -513,7 +536,8 @@ async function depoisDeExportar(r, msg) {
   $('#expStatus').textContent = msg;
   const apagar = await perguntar(`${msg}\n\nApagar estes ${r.sel.length} apontamento(s) do celular? Faça isso só depois de conferir que o arquivo chegou.`, 'Apagar', 'Manter', true);
   if (apagar) { for (const a of r.sel) await db.delAp(a.id); atualizarContador(); toast(`${r.sel.length} apontamento(s) apagado(s) do celular.`); }
-  renderExportar();
+  await renderExportar(true);
+  $('#expStatus').textContent = msg;
 }
 function kmzManual(r) {
   baixar(r.kmz);
@@ -546,6 +570,31 @@ $('#btnCompartilhar').onclick = () => {
 };
 $('#btnBaixar').onclick = () => {
   const r = pronto; if (!r) return;
+  if (r.fotos) {
+    if (!r.fotos.length) return;
+    if (!ANDROID && podeCompartilhar(r.fotos)) {
+      // iPhone: a tela de compartilhar tem "Salvar N imagens" (vão para o app Fotos)
+      navigator.share({ files: r.fotos })
+        .then(() => {
+          passosFotos(['Abra o WhatsApp e a conversa.', 'Toque em <b>+</b> › <b>Fotos e vídeos</b>.', 'Selecione as fotos (as mais recentes) e toque em <b>Enviar</b>. Use <b>HD</b> para manter a qualidade.'],
+            'Se você tocou em “Salvar imagens”, as fotos estão no app Fotos.');
+          depoisDeExportar(r, `${r.fotos.length} foto(s) exportada(s).`);
+        })
+        .catch((e) => { if (!(e && e.name === 'AbortError')) $('#expStatus').textContent = 'Não foi possível salvar as fotos: ' + (e.message || e); });
+      return;
+    }
+    // Android: baixa cada foto para a pasta Download (aparece na galeria)
+    r.fotos.forEach((f, i) => setTimeout(() => baixar(f), i * 350));
+    setTimeout(() => {
+      passosFotos(['Se o Chrome perguntar se pode baixar vários arquivos, toque em <b>Permitir</b>.',
+        'Abra o WhatsApp e a conversa.', 'Toque no clipe <b>📎</b> › <b>Galeria</b> e abra o álbum <b>Download</b>.',
+        'Toque e segure a primeira foto e marque as demais (os nomes começam pelo código do apontamento).',
+        'Ative <b>HD</b> para manter a qualidade e toque em <b>Enviar</b>.'],
+        `${r.fotos.length} foto(s) salva(s) na pasta Download do celular.`);
+      depoisDeExportar(r, `${r.fotos.length} foto(s) salva(s) na pasta Download.`);
+    }, r.fotos.length * 350 + 400);
+    return;
+  }
   baixar(r.pdf); if (r.kmz) setTimeout(() => baixar(r.kmz), 600);
   depoisDeExportar(r, 'Salvo ' + (ANDROID ? 'na pasta Downloads' : 'no app Arquivos') + ': ' + [r.pdf, r.kmz].filter(Boolean).map((f) => f.name).join(' + '));
 };
