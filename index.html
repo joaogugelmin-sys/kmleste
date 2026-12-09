@@ -106,16 +106,32 @@
 <section class="tela" id="tela-exportar" hidden>
   <header class="tbar"><button class="ico voltar" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Exportar</h2></header>
   <div class="tconteudo">
-    <p>Gera um arquivo <b>.zip</b> com a planilha Excel, o KMZ (Google Earth) e as fotos carimbadas.</p>
-    <label class="lbl">O que exportar</label>
+    <label class="lbl">Quais apontamentos</label>
     <div class="seg" id="selFiltro"></div>
+    <label class="lbl">O que enviar</label>
+    <div class="seg" id="selFormato"></div>
     <p class="resumo" id="expResumo"></p>
-    <button class="btn pri big" id="btnCompartilhar">📲 Enviar (WhatsApp, e-mail…)</button>
-    <button class="btn sec big" id="btnBaixar">💾 Salvar o arquivo no celular</button>
-    <p class="hint">No WhatsApp o arquivo vai como <b>documento</b>, então as fotos não perdem qualidade. Pelo cabo USB, use “Salvar o arquivo no celular”: ele fica na pasta <b>Downloads</b> (Android) ou em <b>Arquivos</b> (iPhone).</p>
     <p class="hint" id="expStatus"></p>
+    <button class="btn pri big" id="btnCompartilhar">📲 Enviar (WhatsApp, e-mail…)</button>
+    <button class="btn sec big" id="btnBaixar">💾 Salvar no celular</button>
+    <div class="passos" id="expPassos" hidden>
+      <p><b>O KMZ foi salvo na pasta Downloads.</b> O Android não deixa o app enviar KMZ direto. Para mandar pelo WhatsApp:</p>
+      <ol>
+        <li>Na conversa, toque no clipe <b>📎</b> › <b>Documento</b>.</li>
+        <li>Escolha <b>Downloads</b> (ou “Procurar outros documentos”) e o arquivo <b id="expNome"></b>.</li>
+        <li>Toque em <b>Enviar</b>.</li>
+      </ol>
+    </div>
+    <p class="hint" id="expDica"></p>
   </div>
 </section>
+
+<!-- diálogo simples -->
+<div class="scrim" id="dlgScrim" hidden></div>
+<div class="dlg" id="dlg" hidden role="dialog" aria-modal="true">
+  <p id="dlgTxt"></p>
+  <div class="dlg-bts"><button class="btn sec" id="dlgNao"></button><button class="btn pri" id="dlgSim"></button></div>
+</div>
 
 <section class="tela" id="tela-config" hidden>
   <header class="tbar"><button class="ico voltar" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Configurações</h2></header>
@@ -152,7 +168,9 @@
     <h3>Apontamentos</h3>
     <p>Toque no <b>+</b> para registrar. A posição é gravada no momento do toque. Escolha o tipo, o lado e a gravidade, escreva uma observação e tire fotos.</p>
     <h3>Enviar para o escritório</h3>
-    <p>Menu → <b>Exportar</b>. Envie pelo WhatsApp (como documento) ou salve no celular e copie pelo cabo USB.</p>
+    <p>Menu → <b>Exportar</b>. Escolha <b>Fotos (PDF)</b> ou <b>Fotos (PDF) + KMZ</b> e toque em <b>Enviar</b>. O PDF vai direto pelo WhatsApp. No Android, o KMZ é salvo em Downloads para anexar pelo clipe › Documento.</p>
+    <h3>Excluir</h3>
+    <p>Na <b>Lista</b>, toque na lixeira do apontamento. Logo depois de salvar, o aviso traz <b>Desfazer</b>. Ao terminar uma exportação, o app pergunta se quer apagar os apontamentos enviados.</p>
     <h3>Dicas</h3>
     <p>Mantenha o celular com o GPS ligado e use o app <b>instalado na tela inicial</b>. No iPhone isso evita que os dados sejam apagados.</p>
   </div>
@@ -162,6 +180,7 @@
 <div class="carregando" id="carregando"><div class="spin"></div><p>Carregando rodovias…</p></div>
 
 <script src="lib/jszip.min.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

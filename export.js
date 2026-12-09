@@ -164,3 +164,15 @@ export async function buildPackage(items, meta) {
     `apontamentos.xlsx  – planilha (abre no Excel)\r\napontamentos.kmz   – pontos com fotos (abre no Google Earth / QGIS)\r\nfotos/             – fotos carimbadas com rodovia, km, sentido, data e coordenadas\r\n`);
   return zip.generateAsync({ type: 'blob', compression: 'STORE', mimeType: 'application/zip' });
 }
+
+export async function buildKmz(items) {
+  // items: [{ap, fotos:[{blob}]}]
+  const kmz = new JSZip();
+  const kmlItems = [];
+  for (const { ap, fotos } of items) {
+    const names = fotos.map((f, i) => { const n = `${ap.codigo}_${i + 1}.jpg`; kmz.file(`files/${n}`, f.blob); return n; });
+    kmlItems.push({ ap, fotos: names });
+  }
+  kmz.file('doc.kml', buildKml(kmlItems));
+  return kmz.generateAsync({ type: 'blob', compression: 'STORE', mimeType: 'application/vnd.google-earth.kmz' });
+}

@@ -1,9 +1,10 @@
 import { Engine, fmtKm, fmtEstaca, FLAG_SRE, FLAG_MUN } from './engine.js';
 import { db } from './db.js';
-import { stampPhoto, buildPackage, dataHora } from './export.js';
+import { stampPhoto, buildKmz, dataHora } from './export.js';
+import { buildPdf } from './pdf.js';
 
 const $ = (s) => document.querySelector(s);
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const TIPOS = ['Pavimento', 'Acostamento', 'Drenagem', 'Sinalização horizontal', 'Sinalização vertical',
   'Defensas / Segurança', 'Roçada / Vegetação', 'Faixa de domínio', 'Talude / Erosão / Queda de barreira',
@@ -20,9 +21,24 @@ const st = {
 };
 
 // ---------------------------------------------------------------- utilidades
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, acao = null) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  if (acao) {
+    const b = document.createElement('button'); b.textContent = acao.txt;
+    b.onclick = () => { t.hidden = true; clearTimeout(toast._t); acao.fn(); };
+    t.appendChild(b);
+  }
   clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms);
+}
+// diálogo de confirmação (Promise<boolean>)
+function perguntar(txt, sim = 'Sim', nao = 'Cancelar', perigo = false) {
+  return new Promise((res) => {
+    $('#dlgTxt').textContent = txt; $('#dlgSim').textContent = sim; $('#dlgNao').textContent = nao;
+    $('#dlgSim').classList.toggle('perigo', perigo);
+    $('#dlg').hidden = false; $('#dlgScrim').hidden = false;
+    const fim = (v) => { $('#dlg').hidden = true; $('#dlgScrim').hidden = true; res(v); };
+    $('#dlgSim').onclick = () => fim(true); $('#dlgNao').onclick = () => fim(false); $('#dlgScrim').onclick = () => fim(false);
+  });
 }
 const titulo = (s) => (s || '').toLowerCase().replace(/(^|[\s(/-])([a-zà-ú])/g, (m, a, b) => a + b.toUpperCase());
 
@@ -94,7 +110,7 @@ $('#cfgLote').onchange = salvarConfig;
 $('#btnLimparExp').onclick = async () => {
   const aps = (await db.allAps()).filter((a) => a.exportado);
   if (!aps.length) { toast('Não há apontamentos exportados para apagar.'); return; }
-  if (!confirm(`Apagar ${aps.length} apontamento(s) já exportado(s) deste celular? As fotos também serão apagadas.`)) return;
+  if (!(await perguntar(`Apagar ${aps.length} apontamento(s) já exportado(s) deste celular? As fotos também serão apagadas.`, 'Apagar', 'Cancelar', true))) return;
   for (const a of aps) await db.delAp(a.id);
   atualizarContador(); toast('Apontamentos exportados apagados.');
 };
@@ -368,6 +384,7 @@ $('#btnSalvarAp').onclick = async () => {
   delete ap.fotos;
   ap.alterado = new Date().toISOString();
   if (ap.exportado) ap.exportado = null; // editado: precisa reexportar
+  const novo = !ap.id;
   const id = await db.putAp(ap); ap.id = id;
   for (const fid of edit.removidas) await db.delFoto(fid);
   for (const f of edit.fotos) if (f.novo) await db.putFoto({ apId: id, blob: f.blob, thumb: f.thumb, w: f.w, h: f.h });
@@ -375,11 +392,15 @@ $('#btnSalvarAp').onclick = async () => {
   voltar();
   atualizarContador();
   if (pilha.includes('lista')) renderLista();
-  toast('Apontamento salvo ✔');
+  if (novo) {
+    toast('Apontamento salvo ✔', 7000, { txt: 'Desfazer', fn: async () => {
+      await db.delAp(id); atualizarContador(); if (pilha.includes('lista')) renderLista(); toast('Apontamento desfeito.');
+    } });
+  } else toast('Apontamento salvo ✔');
 };
 
 $('#btnExcluirAp').onclick = async () => {
-  if (!confirm('Excluir este apontamento e suas fotos?')) return;
+  if (!(await perguntar('Excluir este apontamento e suas fotos? Não dá para desfazer.', 'Excluir', 'Cancelar', true))) return;
   await db.delAp(edit.ap.id); edit = null; voltar(); atualizarContador(); renderLista(); toast('Apontamento excluído.');
 };
 
@@ -416,67 +437,121 @@ async function renderLista() {
     if (ap.exportado) tx.children[0].insertAdjacentHTML('beforeend', '<span class="tag exp">exportado</span>');
     tx.children[1].textContent = ap.rodovia ? `${ap.rodovia} km ${ap.kmTxt} · ${ap.sentidoTxt || ''} ${ap.lado ? '· ' + ap.lado : ''}` : 'Fora das rodovias';
     tx.children[2].textContent = `${ap.codigo} · ${data} ${hora} · ${fotos.length} foto(s)`;
-    it.append(im, tx);
+    const lixo = document.createElement('button'); lixo.className = 'lixo'; lixo.setAttribute('aria-label', 'Excluir apontamento');
+    lixo.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+    lixo.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!(await perguntar(`Excluir o apontamento ${ap.codigo} (${ap.tipo})${fotos.length ? ' e ' + fotos.length + ' foto(s)' : ''}? Não dá para desfazer.`, 'Excluir', 'Cancelar', true))) return;
+      await db.delAp(ap.id); atualizarContador(); renderLista(); toast('Apontamento excluído.');
+    };
+    it.append(im, tx, lixo);
     it.onclick = () => editarAp(ap.id);
     el.appendChild(it);
   }
 }
 
 // ---------------------------------------------------------------- exportação
+// Envia um PDF com as fotos (e, se escolhido, o KMZ). Os arquivos são preparados ao abrir
+// a tela, para o envio sair logo no toque. O Chrome do Android não compartilha KMZ:
+// lá o PDF vai direto e o KMZ é salvo em Downloads para anexar pelo clipe.
+const ANDROID = /Android/i.test(navigator.userAgent);
 let filtro = 'novos';
+let pronto = null;   // { pdf, kmz, sel }
+let preparoId = 0;
+
 async function selecionar() {
   const aps = (await db.allAps()).sort((a, b) => a.criado.localeCompare(b.criado));
   const hoje = new Date().toDateString();
   return aps.filter((a) => filtro === 'todos' || (filtro === 'novos' && !a.exportado) || (filtro === 'hoje' && new Date(a.criado).toDateString() === hoje));
 }
 async function renderExportar() {
+  cfg.expFormato ||= 'pdf';
   seg($('#selFiltro'), [['novos', 'Não exportados'], ['hoje', 'De hoje'], ['todos', 'Todos']], filtro, (v) => { filtro = v; renderExportar(); });
+  seg($('#selFormato'), [['pdf', 'Fotos (PDF)'], ['pdfkmz', 'Fotos (PDF) + KMZ']], cfg.expFormato, (v) => { cfg.expFormato = v; db.set('cfg', { ...cfg }); renderExportar(); });
+  $('#expPassos').hidden = true;
+  $('#expDica').textContent = cfg.expFormato === 'pdfkmz'
+    ? (ANDROID ? 'No Android o PDF vai direto pelo WhatsApp; o KMZ é salvo em Downloads para você anexar pelo clipe (📎 › Documento).' : 'Os dois arquivos vão juntos. O KMZ abre no Google Earth com os pontos e as fotos.')
+    : 'O PDF traz cada apontamento com as fotos carimbadas, o km, o sentido e um link para o mapa.';
+  pronto = null;
+  const meu = ++preparoId;
+  $('#btnCompartilhar').disabled = $('#btnBaixar').disabled = true;
   const sel = await selecionar();
+  if (!sel.length) { $('#expResumo').textContent = 'Nenhum apontamento para exportar neste filtro.'; $('#expStatus').textContent = ''; return; }
   let nf = 0; for (const a of sel) nf += (await db.fotosOf(a.id)).length;
-  $('#expResumo').textContent = sel.length ? `${sel.length} apontamento(s) · ${nf} foto(s)` : 'Nenhum apontamento para exportar neste filtro.';
-  $('#btnCompartilhar').disabled = $('#btnBaixar').disabled = !sel.length;
-  $('#expStatus').textContent = '';
+  $('#expResumo').textContent = `${sel.length} apontamento(s) · ${nf} foto(s)`;
+  $('#expStatus').textContent = 'Preparando os arquivos…';
+  try {
+    const r = await gerar(sel, cfg.expFormato === 'pdfkmz');
+    if (meu !== preparoId) return;
+    pronto = r;
+    const mb = (f) => (f.size / 1048576).toFixed(1).replace('.', ',') + ' MB';
+    $('#expStatus').textContent = 'Pronto: ' + [r.pdf, r.kmz].filter(Boolean).map((f) => `${f.name} (${mb(f)})`).join(' + ');
+    $('#btnCompartilhar').disabled = $('#btnBaixar').disabled = false;
+  } catch (e) {
+    console.error(e); $('#expStatus').textContent = 'Erro ao gerar o arquivo: ' + (e.message || e);
+  }
 }
-async function gerar() {
-  const sel = await selecionar();
+async function gerar(sel, comKmz) {
   const items = [];
   for (const ap of sel) items.push({ ap, fotos: await db.fotosOf(ap.id) });
   const agora = new Date();
   const p = (n) => String(n).padStart(2, '0');
   const stamp = `${agora.getFullYear()}${p(agora.getMonth() + 1)}${p(agora.getDate())}_${p(agora.getHours())}${p(agora.getMinutes())}`;
   const nome = (cfg.nome || 'usuario').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '_');
-  $('#expStatus').textContent = 'Gerando arquivo…';
-  const blob = await buildPackage(items, { nome: cfg.nome, quando: agora.toLocaleString('pt-BR') });
-  const file = new File([blob], `KMLeste_${nome}_${stamp}.zip`, { type: 'application/zip' });
-  return { file, sel };
+  const meta = { nome: cfg.nome, lote: cfg.lote, quando: agora.toLocaleString('pt-BR').slice(0, 17) };
+  const pdf = new File([await buildPdf(items, meta)], `KMLeste_Fotos_${nome}_${stamp}.pdf`, { type: 'application/pdf' });
+  const kmz = comKmz ? new File([await buildKmz(items)], `KMLeste_${nome}_${stamp}.kmz`, { type: 'application/vnd.google-earth.kmz' }) : null;
+  return { pdf, kmz, sel };
 }
 async function marcar(sel) {
   const q = new Date().toISOString();
   for (const a of sel) { a.exportado = q; await db.putAp(a); }
   atualizarContador();
 }
-$('#btnCompartilhar').onclick = async () => {
-  try {
-    const { file, sel } = await gerar();
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'KM Leste – apontamentos', text: `${sel.length} apontamento(s) – KM Leste` });
-      await marcar(sel); $('#expStatus').textContent = `Enviado: ${file.name}`; renderExportar();
-    } else {
-      baixar(file); await marcar(sel);
-      $('#expStatus').textContent = 'Este navegador não permite enviar direto. O arquivo foi salvo; envie pelo WhatsApp como documento.';
-    }
-  } catch (e) {
-    if (e && e.name === 'AbortError') $('#expStatus').textContent = 'Envio cancelado.';
-    else { console.error(e); $('#expStatus').textContent = 'Erro ao gerar o arquivo: ' + (e.message || e); }
+async function depoisDeExportar(r, msg) {
+  await marcar(r.sel);
+  $('#expStatus').textContent = msg;
+  const apagar = await perguntar(`${msg}\n\nApagar estes ${r.sel.length} apontamento(s) do celular? Faça isso só depois de conferir que o arquivo chegou.`, 'Apagar', 'Manter', true);
+  if (apagar) { for (const a of r.sel) await db.delAp(a.id); atualizarContador(); toast(`${r.sel.length} apontamento(s) apagado(s) do celular.`); }
+  renderExportar();
+}
+function kmzManual(r) {
+  baixar(r.kmz);
+  $('#expNome').textContent = r.kmz.name;
+  $('#expPassos').hidden = false;
+}
+function podeCompartilhar(files) {
+  try { return !!(navigator.canShare && navigator.canShare({ files })); } catch { return false; }
+}
+$('#btnCompartilhar').onclick = () => {
+  const r = pronto; if (!r) return;
+  const kmzJunto = r.kmz && !ANDROID;
+  const files = kmzJunto ? [r.pdf, r.kmz] : [r.pdf];
+  if (!podeCompartilhar(files)) {
+    baixar(r.pdf); if (r.kmz) baixar(r.kmz);
+    depoisDeExportar(r, 'Este celular não permite enviar direto. Os arquivos foram salvos na pasta Downloads; anexe no WhatsApp pelo clipe › Documento.');
+    return;
   }
+  // chamado direto no toque, sem esperar nada antes
+  navigator.share({ files, title: 'KM Leste – apontamentos' })
+    .then(() => {
+      if (r.kmz && !kmzJunto) kmzManual(r);
+      depoisDeExportar(r, 'Enviado: ' + files.map((f) => f.name).join(' + '));
+    })
+    .catch((e) => {
+      if (e && e.name === 'AbortError') { $('#expStatus').textContent = 'Envio cancelado.'; return; }
+      baixar(r.pdf); if (r.kmz) baixar(r.kmz);
+      depoisDeExportar(r, 'Não foi possível enviar direto. Os arquivos foram salvos na pasta Downloads.');
+    });
 };
-$('#btnBaixar').onclick = async () => {
-  try { const { file, sel } = await gerar(); baixar(file); await marcar(sel); $('#expStatus').textContent = `Arquivo salvo: ${file.name}`; renderExportar(); }
-  catch (e) { console.error(e); $('#expStatus').textContent = 'Erro ao gerar o arquivo: ' + (e.message || e); }
+$('#btnBaixar').onclick = () => {
+  const r = pronto; if (!r) return;
+  baixar(r.pdf); if (r.kmz) setTimeout(() => baixar(r.kmz), 600);
+  depoisDeExportar(r, 'Salvo ' + (ANDROID ? 'na pasta Downloads' : 'no app Arquivos') + ': ' + [r.pdf, r.kmz].filter(Boolean).map((f) => f.name).join(' + '));
 };
 function baixar(file) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
-  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 15000);
 }
 
 // ---------------------------------------------------------------- sobre

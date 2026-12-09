@@ -86,7 +86,7 @@ main.fraco .rod, main.fraco .km, main.fraco .sent { color: var(--tx3); }
 input[type=text], textarea { width: 100%; font: inherit; font-size: 16px; padding: 12px; border-radius: 12px;
   border: 1px solid var(--line); background: var(--card); color: var(--tx); }
 textarea { resize: vertical; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 18px;
+.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 18px;
   border-radius: 14px; font-weight: 700; font-size: 16px; text-align: center; cursor: pointer; }
 .btn.pri { background: var(--pri); color: #fff; }
 .btn.sec { background: var(--card); color: var(--pri); border: 1.5px solid var(--pri); }
@@ -150,3 +150,17 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 22px 0 10px; }
   .sent { font-size: 8vh; }
   .depara { display: none; }
 }
+.passos { margin-top: 14px; background: #e6f4ea; color: #12442a; border-radius: 14px; padding: 12px 14px; line-height: 1.45; }
+.passos ol { margin: 6px 0 4px; padding-left: 22px; } .passos li { margin: 4px 0; }
+:root[data-tema="escuro"] .passos { background: #12301f; color: #c4f0d4; }
+.dlg { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(90vw, 380px); background: var(--card); color: var(--tx);
+  border-radius: 18px; padding: 20px 18px 16px; z-index: 41; box-shadow: 0 10px 40px rgba(0,0,0,.35); font-size: 17px; line-height: 1.45; }
+#dlgScrim { z-index: 40; }
+.dlg p { margin: 0 0 16px; }
+.dlg-bts { display: flex; gap: 10px; } .dlg-bts .btn { flex: 1; }
+.dlg .btn.pri.perigo { background: var(--bad); }
+.item .lixo { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--bad); }
+.item .lixo:active { background: #ffe1e1; }
+.item .lixo svg { width: 22px; height: 22px; }
+.toast button { margin-left: 14px; color: var(--acc); font-weight: 800; text-transform: uppercase; font-size: 14px; padding: 4px 2px; }
+.dlg p { white-space: pre-line; }
